@@ -42,6 +42,12 @@ internal static partial class PdhNative
 
     [LibraryImport("pdh.dll")]
     public static partial uint PdhCloseQuery(IntPtr query);
+
+    public const uint PERF_DETAIL_WIZARD = 400;
+
+    [LibraryImport("pdh.dll", EntryPoint = "PdhEnumObjectsW", StringMarshalling = StringMarshalling.Utf16)]
+    public static partial uint PdhEnumObjects(string? dataSource, string? machineName, IntPtr objectList, ref uint bufferSize,
+        uint detailLevel, [MarshalAs(UnmanagedType.Bool)] bool refresh);
 }
 
 /// <summary>
@@ -75,6 +81,18 @@ public sealed class PdhQuery : IDisposable
             pq._counters[path] = (c, path.Contains("(*)", StringComparison.Ordinal));
         }
         return pq;
+    }
+
+    /// <summary>
+    /// PDH caches the list of counter objects per process: objects registered later stay
+    /// "not found" until this is called. Costs about 350 ms of CPU, so use it only when a
+    /// counter is missing.
+    /// </summary>
+    public static bool RefreshObjects()
+    {
+        uint size = 0;   // size query only: the refresh happens anyway
+        uint status = PdhNative.PdhEnumObjects(null, null, IntPtr.Zero, ref size, PdhNative.PERF_DETAIL_WIZARD, refresh: true);
+        return status is PdhNative.PDH_MORE_DATA or PdhNative.ERROR_SUCCESS;
     }
 
     public bool Collect()

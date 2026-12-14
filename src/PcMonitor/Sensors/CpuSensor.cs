@@ -25,20 +25,25 @@ public sealed class CpuSensor : IDisposable
 
     readonly Func<string[], PdhQuery?> _factory;
     readonly int _retryEvery;
+    readonly Action? _refreshObjects;
     PdhQuery? _esif;
     PdhQuery? _proc;
     PdhQuery? _tz;
     int _reads;
 
-    public CpuSensor() : this(PdhQuery.TryCreate, DefaultRetryEveryReads) { }
+    // Without admin rights ESIF never appears: skip the refresh, it would cost CPU every minute for nothing.
+    public CpuSensor() : this(PdhQuery.TryCreate, DefaultRetryEveryReads,
+        AppPaths.IsElevated() ? () => PdhQuery.RefreshObjects() : null) { }
 
     /// <summary>
     /// A query that cannot be created (e.g. Intel DTT not started yet when the logon task runs)
     /// is retried every <paramref name="retryEveryReads"/> reads instead of staying missing all session.
+    /// <paramref name="refreshObjects"/> runs before each retry, so counters registered after startup are seen.
     /// </summary>
-    internal CpuSensor(Func<string[], PdhQuery?> factory, int retryEveryReads)
+    internal CpuSensor(Func<string[], PdhQuery?> factory, int retryEveryReads, Action? refreshObjects = null)
     {
         _factory = factory;
+        _refreshObjects = refreshObjects;
         _retryEvery = Math.Max(1, retryEveryReads);
         _esif = _factory(new[] { EsifTemp, EsifRapl });
         _proc = _factory(new[] { Perf, Utility, Limit });
@@ -50,6 +55,8 @@ public sealed class CpuSensor : IDisposable
     void RetryMissing()
     {
         if (++_reads % _retryEvery != 0) return;
+        if (_esif != null && _proc != null && _tz != null) return;
+        _refreshObjects?.Invoke();
         _esif ??= _factory(new[] { EsifTemp, EsifRapl });
         _proc ??= _factory(new[] { Perf, Utility, Limit });
         _tz ??= _factory(new[] { TzTemp, TzPassive });
