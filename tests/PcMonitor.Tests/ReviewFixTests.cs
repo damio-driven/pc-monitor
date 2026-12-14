@@ -106,4 +106,35 @@ public class EsifRetryTests
         Assert.True(s.EsifAvailable);
         Assert.Equal(2, esifCalls);
     }
+
+    // PDH caches the object list per process: counters registered after the app started
+    // (Intel driver update, WMI resync) stay "object not found" until the list is refreshed.
+    [Fact] public void Counter_list_is_refreshed_before_each_retry()
+    {
+        bool refreshed = false; int refreshes = 0;
+        PcMonitor.Native.PdhQuery? Factory(string[] paths)
+            => paths.Contains(PcMonitor.Sensors.CpuSensor.EsifTemp) && !refreshed
+                ? null
+                : PcMonitor.Native.PdhQuery.TryCreate(@"\Processor Information(_Total)\% Processor Utility");
+        using var s = new PcMonitor.Sensors.CpuSensor(Factory, retryEveryReads: 3, refreshObjects: () => { refreshed = true; refreshes++; });
+        Assert.False(s.EsifAvailable);
+        s.Read(); s.Read();
+        Assert.Equal(0, refreshes);
+        s.Read();
+        Assert.True(s.EsifAvailable);
+        Assert.Equal(1, refreshes);
+    }
+
+    // The refresh costs about 350 ms of CPU: never pay it when nothing is missing.
+    [Fact] public void Counter_list_is_not_refreshed_when_nothing_is_missing()
+    {
+        int refreshes = 0;
+        using var s = new PcMonitor.Sensors.CpuSensor(
+            _ => PcMonitor.Native.PdhQuery.TryCreate(@"\Processor Information(_Total)\% Processor Utility"),
+            retryEveryReads: 1, refreshObjects: () => refreshes++);
+        s.Read(); s.Read(); s.Read();
+        Assert.Equal(0, refreshes);
+    }
+
+    [Fact] public void Pdh_object_list_refresh_succeeds() => Assert.True(PcMonitor.Native.PdhQuery.RefreshObjects());
 }
